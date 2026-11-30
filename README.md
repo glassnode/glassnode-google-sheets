@@ -132,19 +132,18 @@ Setup, commands and releases are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Environments
 
-`src/Config.js` defines the environments. **Production is the default.**
+`src/Config.js` defines the production environment (`auth.glassnode.com`,
+`api.glassnode.com`), the only one in this repository and the default.
 
-| Environment | Auth domain | API |
-|---|---|---|
-| `prod` (default) | `auth.glassnode.com` | `api.glassnode.com` |
-| `dev` | `auth.glassnode.tech` | `api.glassnode.tech` |
-
-To point a deployment at dev, set the script property `GN_ENV` to `dev` in the
-Apps Script editor under *Project Settings → Script Properties*. The property
+A development deployment adds its own environment in a git-ignored
+`src/Config.local.js` and selects it with the script property `GN_ENV`, set in
+the Apps Script editor under *Project Settings → Script Properties*; see
+[CONTRIBUTING.md](CONTRIBUTING.md#running-it-in-a-spreadsheet). The property
 belongs to the script project: it applies to everyone using that deployment
-and cannot be changed from a spreadsheet. An unknown value is an error.
+and cannot be changed from a spreadsheet. An unknown value is an error, and a
+local file cannot replace production.
 
-The sidebar shows "Environment: dev" whenever the deployment is not on
+The sidebar shows the environment whenever the deployment is not on
 production. A session is tied to the environment that issued it, so switching
 environments signs the spreadsheet out.
 

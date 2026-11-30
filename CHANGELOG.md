@@ -10,6 +10,13 @@ versions: [Semantic Versioning](https://semver.org/).
 - CI runs on Ubuntu 24.04 with Node.js 26.13.1, pinned in `.nvmrc` (was the floating
   `ubuntu-latest` and Node 22).
 
+### Security
+
+- Only production is committed. The development environment's hosts and Auth0 client are
+  gone from `src/Config.js`, the manifest's URL allow-list and the docs; a development
+  deployment defines its environment in a git-ignored `src/Config.local.js`. A local file
+  cannot replace production.
+
 ## [0.2.0] - 2026-11-16
 
 ### Added
