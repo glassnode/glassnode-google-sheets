@@ -52,13 +52,19 @@ function gnRerunFormulas_(onlyFailed) {
       return j.formula && (!onlyFailed || /^#(ERROR|N\/A|REF|VALUE|NAME)/.test(j.shown));
     });
   if (!onlyFailed) PropertiesService.getDocumentProperties().setProperty(GN_PROP_.epoch, String(Date.now()));
-  jobs.forEach(function (j) {
-    j.range.setFormula('');
-  });
-  SpreadsheetApp.flush();
-  jobs.forEach(function (j) {
-    j.range.setFormula(j.formula);
-  });
+  // Re-enter in finally: an error between clearing and re-entering must not
+  // leave cells empty. (A hard execution-time kill still could; the window is
+  // only the clear and one flush.)
+  try {
+    jobs.forEach(function (j) {
+      j.range.setFormula('');
+    });
+    SpreadsheetApp.flush();
+  } finally {
+    jobs.forEach(function (j) {
+      j.range.setFormula(j.formula);
+    });
+  }
   var n = jobs.length;
   ss.toast(n + ' Glassnode formula' + (n === 1 ? '' : 's') + (onlyFailed ? ' retried.' : ' refreshed.'), 'Glassnode');
   return n;

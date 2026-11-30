@@ -3,6 +3,35 @@
 All notable changes, newest first. Format: [Keep a Changelog](https://keepachangelog.com/),
 versions: [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- The response cache key and the access token come from the same read of the
+  session, so a sign-in by another account mid-request cannot file one account's
+  data under the other's session.
+- A token refresh that lands after a sign-out or another sign-in no longer leaves
+  a token behind.
+- Sign-out reads, revokes and clears under one lock, keeps a sign-in that landed
+  meanwhile, and reports when Auth0 did not confirm the revocation.
+- Signing in with a different account revokes the previous account's refresh
+  token. A session that Auth0 issued but that could not be saved is revoked.
+- A session left by another environment is revoked at its own tenant and
+  cleared.
+- The sign-in link must be https on the configured Auth0 host; the sign-in tab
+  opens without a reference back to the sidebar.
+- `api_key` is refused in any letter case, and `a`, `s` and `u` can no longer be
+  overridden by a parameter.
+
+### Fixed
+
+- **Refresh all formulas** re-enters every formula even when it fails midway.
+- A rate limit reported with a reset of 0 waits at least a second before retrying.
+- After a failed token refresh, cells wait 30 seconds before calling Auth0 again.
+- A cache error no longer fails a formula.
+- `pick=constructor` and similar names report the field as not found.
+- Dates before 1970 and out-of-range serial numbers are refused.
+
 ## [0.2.0] - 2026-11-16
 
 ### Added

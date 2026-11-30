@@ -67,8 +67,11 @@ function gnApiGet_(path, params, ttlSeconds) {
   var url = gnConfig_().apiBase + path + '?' + gnQueryString_(query);
 
   // Resolve the token first so that signed-out sheets never serve cached data.
-  var token = gnGetAccessToken_();
-  var session = gnReadSession_();
+  // The cache key comes from the same snapshot as the token, so a sign-in by
+  // another account in between cannot file this response under its session.
+  var session = gnGetSession_();
+  var token = session.accessToken;
+  var cacheable = true;
   var started = Date.now();
 
   var cache = CacheService.getDocumentCache();
@@ -93,7 +96,7 @@ function gnApiGet_(path, params, ttlSeconds) {
     }
   }
 
-  cache.put(flightKey, '1', GN_FLIGHT_TTL_S_);
+  gnCachePut_(cache, flightKey, '1', GN_FLIGHT_TTL_S_);
   try {
     var refreshed = false;
     for (var attempt = 0; attempt < GN_MAX_ATTEMPTS_; attempt++) {
@@ -113,14 +116,19 @@ function gnApiGet_(path, params, ttlSeconds) {
       if (code === 401 && !refreshed) {
         // Rejected before its advertised expiry: refresh once and retry.
         refreshed = true;
-        token = gnGetAccessToken_(token);
+        var next = gnGetSession_(token);
+        token = next.accessToken;
+        // Another account signed in meanwhile: return its data, but don't cache
+        // it under the session this call started with.
+        if (next.sessionId !== session.sessionId) cacheable = false;
         continue;
       }
 
       var rate = gnParseRateLimit_(resp.getHeaders(), Date.now());
-      if ((code === 429 || rate.remaining === 0) && rate.resetMs !== null && rate.resetMs > 0) {
-        blockedUntil = Date.now() + rate.resetMs;
-        cache.put(rateKey, String(blockedUntil), Math.min(21600, Math.max(1, Math.ceil(rate.resetMs / 1000))));
+      var blockMs = gnRateBlockMs_(code, rate);
+      if (blockMs !== null) {
+        blockedUntil = Date.now() + blockMs;
+        gnCachePut_(cache, rateKey, String(blockedUntil), Math.min(21600, Math.max(1, Math.ceil(blockMs / 1000))));
       }
       if (code === 429) {
         // Without a reset time from the API there is nothing sensible to wait for.
@@ -135,13 +143,7 @@ function gnApiGet_(path, params, ttlSeconds) {
       } catch (e) {
         throw new Error('Glassnode returned a response that is not JSON for ' + path + '.');
       }
-      if (text.length <= GN_CACHE_MAX_CHARS_) {
-        try {
-          cache.put(key, text, ttlSeconds);
-        } catch (e) {
-          // Caching is an optimisation only.
-        }
-      }
+      if (cacheable && text.length <= GN_CACHE_MAX_CHARS_) gnCachePut_(cache, key, text, ttlSeconds);
       return data;
     }
     throw new Error(gnRateLimitMessage_(Number(cache.get(rateKey)) || 0));

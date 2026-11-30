@@ -135,10 +135,17 @@
         $('signIn').disabled = true;
         // Open the tab during the click, otherwise the browser blocks it.
         var tab = null;
-        try { tab = window.open('', '_blank'); } catch (e) {}
+        // Cut the link back to this page before the tab loads anything.
+        try { tab = window.open('', '_blank'); if (tab) tab.opener = null; } catch (e) {}
         google.script.run
           .withSuccessHandler(function (res) {
             $('signIn').disabled = false;
+            // The server checks the link too; never open anything but https.
+            if (!/^https:\/\//.test(res.verificationUrl || '')) {
+              if (tab) { try { tab.close(); } catch (x) {} }
+              setMessage('Sign-in returned an unexpected link. Please try again.');
+              return;
+            }
             $('userCode').textContent = res.userCode;
             $('verifyLink').href = res.verificationUrl;
             if (tab) { try { tab.location.href = res.verificationUrl; } catch (e) {} }
@@ -158,7 +165,16 @@
       $('cancel').onclick = function () { stopPolling(); show('signedOut'); };
       $('signOut').onclick = function () {
         setMessage('');
-        google.script.run.withSuccessHandler(render).withFailureHandler(fail).gnAuthSignOut();
+        google.script.run
+          .withSuccessHandler(function (status) {
+            render(status);
+            if (status.revokeFailed) {
+              setMessage('Signed out of this spreadsheet. Glassnode did not confirm that the session was revoked; ' +
+                'it stops working after 90 days without use.');
+            }
+          })
+          .withFailureHandler(fail)
+          .gnAuthSignOut();
       };
       function rerun(button, fn) {
         button.onclick = function () {

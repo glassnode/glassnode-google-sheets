@@ -21,8 +21,13 @@ var GN_PROP_ = {
 };
 var GN_EXPIRY_SKEW_MS_ = 5 * 60 * 1000;
 var GN_LOCK_WAIT_MS_ = 10 * 1000;
+// After a refresh fails for a reason other than a dead session, cells wait this
+// long before asking Auth0 again, so a persistent error doesn't mean one call
+// per cell.
+var GN_REFRESH_COOLDOWN_S_ = 30;
 var GN_MSG_SIGN_IN_ = 'Not signed in to Glassnode. Open Extensions > Glassnode > Open and sign in.';
 var GN_MSG_EXPIRED_ = 'Glassnode session expired. Open Extensions > Glassnode > Open and sign in again.';
+var GN_MSG_REFRESH_FAILED_ = 'Could not refresh the Glassnode session. Try again shortly.';
 
 function gnStore_() {
   return PropertiesService.getDocumentProperties();
@@ -76,9 +81,44 @@ function gnClearSession_() {
   });
 }
 
-/** POST a form to the Auth0 tenant. Returns {code, body}. */
-function gnAuthPost_(path, form) {
-  var resp = UrlFetchApp.fetch(gnConfig_().authDomain + path, {
+/**
+ * A session left by another environment (GN_ENV was switched). It is unusable
+ * here and would come back if the environment were switched back, so revoke it
+ * at its own tenant when that environment is known, and clear it.
+ */
+function gnDropForeignSession_() {
+  var p = gnStore_().getProperties();
+  var env = p[GN_PROP_.env];
+  if (!env || env === gnConfig_().env) return;
+  var other = GN_ENVIRONMENTS_[env];
+  if (other && p[GN_PROP_.refresh]) gnRevoke_(p[GN_PROP_.refresh], other);
+  gnWithSessionLock_(function () {
+    if (gnStore_().getProperty(GN_PROP_.env) === env) gnClearSession_();
+  });
+}
+
+/**
+ * Revoke a refresh token. Best effort.
+ *
+ * @param {Object=} settings Environment to revoke at; defaults to the active one.
+ * @return {boolean} True when Auth0 confirmed the revocation.
+ */
+function gnRevoke_(refreshToken, settings) {
+  var cfg = settings || gnConfig_();
+  try {
+    return gnAuthPost_('/oauth/revoke', {client_id: cfg.clientId, token: refreshToken}, cfg).code === 200;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * POST a form to an Auth0 tenant. Returns {code, body}.
+ *
+ * @param {Object=} settings Environment to post to; defaults to the active one.
+ */
+function gnAuthPost_(path, form, settings) {
+  var resp = UrlFetchApp.fetch((settings || gnConfig_()).authDomain + path, {
     method: 'post',
     payload: form,
     muteHttpExceptions: true,
@@ -92,21 +132,30 @@ function gnAuthPost_(path, form) {
   return {code: resp.getResponseCode(), body: body};
 }
 
+/** Return a usable access token. See gnGetSession_. */
+function gnGetAccessToken_(rejectedToken) {
+  return gnGetSession_(rejectedToken).accessToken;
+}
+
 /**
- * Return a usable access token, refreshing it when it is close to expiry.
- * Safe to call from custom functions.
+ * Return the session with a usable access token, refreshing it when it is
+ * close to expiry. The token and the rest of the session (its ID for the cache
+ * key) come from one snapshot. Safe to call from custom functions.
  *
  * @param {string=} rejectedToken An access token the API just rejected with
  *     401. Forces a refresh unless another execution already replaced it.
  */
-function gnGetAccessToken_(rejectedToken) {
+function gnGetSession_(rejectedToken) {
   var usable = function (s) {
     return gnAccessValid_(s) && s.accessToken !== rejectedToken;
   };
   var s = gnReadSession_();
   if (!s.accessToken && !s.refreshToken) throw new Error(GN_MSG_SIGN_IN_);
-  if (usable(s)) return s.accessToken;
+  if (usable(s)) return s;
   if (!s.refreshToken) throw new Error(GN_MSG_EXPIRED_);
+  var cache = CacheService.getDocumentCache();
+  var cooldownKey = 'gn:rf:' + s.sessionId;
+  if (cache.get(cooldownKey)) throw new Error(GN_MSG_REFRESH_FAILED_);
 
   // Many cells can recalculate at once. The lock keeps them from all
   // refreshing; whoever gets it first refreshes and the rest re-read. Sign-in
@@ -114,8 +163,9 @@ function gnGetAccessToken_(rejectedToken) {
   // proceeding without the lock is still safe.
   return gnWithSessionLock_(function () {
     s = gnReadSession_();
-    if (usable(s)) return s.accessToken;
+    if (usable(s)) return s;
     if (!s.refreshToken) throw new Error(s.accessToken ? GN_MSG_EXPIRED_ : GN_MSG_SIGN_IN_);
+    if (cache.get(cooldownKey)) throw new Error(GN_MSG_REFRESH_FAILED_);
 
     var r = gnAuthPost_('/oauth/token', {
       grant_type: 'refresh_token',
@@ -123,20 +173,31 @@ function gnGetAccessToken_(rejectedToken) {
       refresh_token: s.refreshToken,
     });
     // Someone signed out or in while the request ran: their state wins.
-    var now = gnReadSession_();
-    if (!gnSameSession_(s, now)) {
-      if (usable(now)) return now.accessToken;
+    var changed = function (now) {
+      if (usable(now)) return now;
       throw new Error(now.refreshToken ? GN_MSG_EXPIRED_ : GN_MSG_SIGN_IN_);
-    }
+    };
+    var now = gnReadSession_();
+    if (!gnSameSession_(s, now)) return changed(now);
     if (r.code === 200 && r.body.access_token) {
       gnSaveTokens_(r.body, false);
-      return r.body.access_token;
+      // Without the lock, a sign-out or sign-in can land between the check
+      // above and the write. Then the token just written belongs to no session
+      // (or to the wrong one): drop it, so a new session refreshes its own.
+      now = gnReadSession_();
+      if (now.sessionId !== s.sessionId) {
+        gnStore_().deleteProperty(GN_PROP_.access);
+        gnStore_().deleteProperty(GN_PROP_.expiresAt);
+        return changed(gnReadSession_());
+      }
+      return now;
     }
     if (r.body.error === 'invalid_grant') {
       // The refresh token was revoked or hit its inactivity limit.
       gnClearSession_();
       throw new Error(GN_MSG_EXPIRED_);
     }
+    gnCachePut_(cache, cooldownKey, '1', GN_REFRESH_COOLDOWN_S_);
     throw new Error(
       'Could not refresh the Glassnode session (' + (r.body.error || 'HTTP ' + r.code) + '). Try again shortly.'
     );
@@ -172,6 +233,7 @@ function gnDeviceCacheKey_() {
 
 /** Current sign-in state for the sidebar. */
 function gnAuthStatus() {
+  gnDropForeignSession_();
   var s = gnReadSession_();
   var env = gnConfig_().env;
   // The environment is only reported when it is not production.
@@ -183,6 +245,7 @@ function gnAuthStart() {
   if (!gnConfig_().clientId) {
     throw new Error('Sign-in is not configured for the "' + gnConfig_().env + '" environment (missing client ID).');
   }
+  gnDropForeignSession_();
   var r = gnAuthPost_('/oauth/device/code', {
     client_id: gnConfig_().clientId,
     audience: gnConfig_().audience,
@@ -190,6 +253,10 @@ function gnAuthStart() {
   });
   if (r.code !== 200 || !r.body.device_code) {
     throw new Error('Could not start sign-in: ' + (r.body.error_description || r.body.error || 'HTTP ' + r.code));
+  }
+  // The sidebar opens this link: it must be the configured Auth0 host over https.
+  if (!gnIsAuthLink_(r.body.verification_uri_complete, gnConfig_().authDomain)) {
+    throw new Error('Could not start sign-in: Auth0 returned an unexpected sign-in link.');
   }
   var ttl = Math.min(Number(r.body.expires_in) || 900, 21600);
   // The device code stays server-side, in a cache private to this Google user.
@@ -218,10 +285,26 @@ function gnAuthPoll() {
     }
     cache.remove(gnDeviceCacheKey_());
     var tokens = r.body;
-    gnWithSessionLock_(function () {
-      gnSaveTokens_(tokens, true);
-    });
-    return {status: 'ok', user: gnReadSession_().user};
+    var previous = null;
+    try {
+      gnWithSessionLock_(function () {
+        previous = gnReadSession_();
+        gnSaveTokens_(tokens, true);
+      });
+    } catch (e) {
+      // Auth0 issued a session that isn't stored anywhere: revoke it.
+      gnRevoke_(tokens.refresh_token);
+      throw new Error('Could not save the Glassnode session. Please sign in again.');
+    }
+    var current = gnReadSession_();
+    // The replaced session stays valid at Auth0 until its inactivity limit:
+    // revoke it. Only for another account, because with the tenant setting
+    // "Refresh Token Revocation Deletes Grant" on, revoking a token of the same
+    // account would also revoke the new one.
+    if (previous && previous.refreshToken && previous.refreshToken !== tokens.refresh_token && previous.user !== current.user) {
+      gnRevoke_(previous.refreshToken);
+    }
+    return {status: 'ok', user: current.user};
   }
   switch (r.body.error) {
     case 'authorization_pending':
@@ -239,16 +322,21 @@ function gnAuthPoll() {
   }
 }
 
-/** Sign out: revoke the refresh token (best effort) and clear the sheet's session. */
+/**
+ * Sign out: revoke the refresh token and clear the sheet's session. The status
+ * says when Auth0 did not confirm the revocation; the local session
+ * is cleared either way.
+ */
 function gnAuthSignOut() {
-  var s = gnReadSession_();
-  if (s.refreshToken) {
-    try {
-      gnAuthPost_('/oauth/revoke', {client_id: gnConfig_().clientId, token: s.refreshToken});
-    } catch (e) {
-      // Local sign-out still proceeds.
-    }
-  }
-  gnWithSessionLock_(gnClearSession_);
-  return gnAuthStatus();
+  var revokeFailed = false;
+  gnWithSessionLock_(function () {
+    var s = gnReadSession_();
+    if (s.refreshToken) revokeFailed = !gnRevoke_(s.refreshToken);
+    // A new sign-in that landed meanwhile is not this sign-out's to clear.
+    var now = gnReadSession_();
+    if (!s.sessionId || now.sessionId === s.sessionId) gnClearSession_();
+  });
+  var status = gnAuthStatus();
+  if (revokeFailed) status.revokeFailed = true;
+  return status;
 }

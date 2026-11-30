@@ -44,9 +44,9 @@ Lists the asset IDs available on Glassnode, one per row.
 |---|---|
 | `asset` | Asset ID, e.g. `"BTC"`. |
 | `metric` | Metric path in API notation, e.g. `"/market/price_usd_close"`. |
-| `startDate` | A date cell, `DATE(…)`, or a `"YYYY-MM-DD"` string. Dates are UTC. |
+| `startDate` | A date cell, `DATE(…)`, or a `"YYYY-MM-DD"` string, from 1970-01-01. Dates are UTC. |
 | `endDate` | Optional, exclusive. When set, the result is a table. |
-| `parameters` | Optional API parameters as `"key=value"` strings, or a range of them. |
+| `parameters` | Optional API parameters as `"key=value"` strings, or a range of them. `a`, `s` and `u` come from the arguments above and can't be set here. |
 
 - **Start date only:** returns the first data point on or after that date as a
   single value.
@@ -100,6 +100,9 @@ the document or its owner.
 
 Access tokens are refreshed automatically. The session ends when someone
 clicks **Sign out**, or when the spreadsheet has not been used for 90 days.
+Sign out revokes the session at Glassnode and says so if that could not be
+confirmed. When a different account signs in, the previous account's session
+is revoked.
 
 ## Refreshing data
 

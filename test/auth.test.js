@@ -19,7 +19,10 @@ function load(onRefresh) {
     },
     // The lock is unavailable: the worst case, where only the session check protects.
     LockService: {getDocumentLock: () => ({tryLock: () => false, releaseLock: () => {}})},
-    CacheService: {getUserCache: () => ({get: () => null, put: () => {}, remove: () => {}})},
+    CacheService: {
+      getUserCache: () => ({get: () => null, put: () => {}, remove: () => {}}),
+      getDocumentCache: () => ({get: () => null, put: () => {}, remove: () => {}}),
+    },
     SpreadsheetApp: {getActive: () => ({getId: () => 'sheet'})},
     Utilities: {
       getUuid: () => 'session-' + Math.random(),
