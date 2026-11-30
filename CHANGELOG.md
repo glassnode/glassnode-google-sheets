@@ -3,6 +3,13 @@
 All notable changes, newest first. Format: [Keep a Changelog](https://keepachangelog.com/),
 versions: [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- CI runs on Ubuntu 24.04 with Node.js 26.13.1, pinned in `.nvmrc` (was the floating
+  `ubuntu-latest` and Node 22).
+
 ## [0.2.0] - 2026-11-16
 
 ### Added

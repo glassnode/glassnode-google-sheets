@@ -10,7 +10,8 @@
 
 ## Build and test
 
-Requirements: Node.js 18+. There is nothing to install.
+Requirements: Node.js 26.13.1, the version in `.nvmrc` that CI also uses (`nvm use` picks it up).
+There is nothing to install.
 
 ```bash
 npm run lint   # syntax check of every file in src/ and test/
