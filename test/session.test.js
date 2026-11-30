@@ -109,12 +109,68 @@ test('session: when the new session cannot be saved, its refresh token is revoke
   assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-new']);
 });
 
-test('session: a sign-in without the lock revokes the unsaved session', () => {
+test('session: a sign-in poll without the lock stays pending and keeps the code', () => {
   const env = load(AUTH, signInAs('b@example.test', 'auth0|b'), {lock: false});
   env.userCache.set('gn_device_sheet', 'device-code');
-  assert.throws(() => env.ctx.gnAuthPoll(), /Could not save/);
+  assert.strictEqual(env.ctx.gnAuthPoll().status, 'pending');
+  assert.strictEqual(env.fetches.length, 0);
+  assert.strictEqual(env.userCache.get('gn_device_sheet'), 'device-code');
+});
+
+const OTHER = {
+  authDomain: 'https://auth.other.example',
+  audience: 'https://api.other.example',
+  apiBase: 'https://api.other.example',
+  clientId: 'other-client',
+};
+
+test('session: signing in over a session from another environment revokes it at its tenant', () => {
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'));
+  env.ctx.GN_ENVIRONMENTS_.other = OTHER;
+  seedSession(env.props, true);
+  env.props.GN_SESSION_ENV = 'other';
+  env.userCache.set('gn_device_sheet', 'device-code');
+  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
+  const r = revokes(env.fetches);
+  assert.deepStrictEqual(r.map(f => [f.url, f.opts.payload.client_id, f.opts.payload.token]), [
+    ['https://auth.other.example/oauth/revoke', 'other-client', 'refresh-a'],
+  ]);
+});
+
+test('session: signing out over a session from another environment revokes it at its tenant', () => {
+  const env = load(AUTH, () => null);
+  env.ctx.GN_ENVIRONMENTS_.other = OTHER;
+  seedSession(env.props, true);
+  env.props.GN_SESSION_ENV = 'other';
+  const status = env.ctx.gnAuthSignOut();
+  assert.ok(!status.revokeFailed);
+  assert.deepStrictEqual(revokes(env.fetches).map(f => f.url), ['https://auth.other.example/oauth/revoke']);
   assert.strictEqual(env.props.GN_REFRESH_TOKEN, undefined);
-  assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-new']);
+});
+
+test('session: overlapping sign-ins exchange their codes one at a time', () => {
+  // The second poll's exchange runs inside the first one's save: with the lock
+  // held, it must not reach Auth0 until the first has saved and revoked.
+  const env = load(AUTH, (url, opts, ctx) => {
+    if (grant(opts) !== DEVICE) return null;
+    return {body: {access_token: 'access-b', refresh_token: 'refresh-b', expires_in: 3600, id_token: idToken('b@example.test', 'auth0|b')}};
+  });
+  let held = false;
+  env.ctx.LockService.getDocumentLock = () => ({
+    tryLock: () => (held ? false : (held = true)),
+    releaseLock: () => (held = false),
+  });
+  seedSession(env.props, true);
+  env.userCache.set('gn_device_sheet', 'device-code');
+  let inner = null;
+  env.hooks.onSet = () => {
+    env.hooks.onSet = null;
+    env.userCache.set('gn_device_sheet', 'device-code-2'); // another editor's own user cache
+    inner = env.ctx.gnAuthPoll();
+  };
+  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
+  assert.strictEqual(inner.status, 'pending');
+  assert.strictEqual(env.fetches.filter(f => grant(f.opts) === DEVICE).length, 1);
 });
 
 test('session: a device-cache error after sign-in does not lose the session', () => {

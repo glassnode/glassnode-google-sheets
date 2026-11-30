@@ -117,10 +117,41 @@ function gnDropForeignSession_() {
     if (!locked) return;
     var p = gnStore_().getProperties();
     if (p[GN_PROP_.env] !== env) return;
-    var other = GN_ENVIRONMENTS_[env];
-    if (other && p[GN_PROP_.refresh]) gnRevoke_(p[GN_PROP_.refresh], other);
+    gnRevokeStored_(p);
     gnClearSession_();
   });
+}
+
+/**
+ * Revoke the refresh token in raw stored properties at the tenant that issued
+ * it, whichever environment that is. Call while holding the lock.
+ *
+ * @return {boolean} True when there was nothing to revoke or Auth0 confirmed it.
+ */
+function gnRevokeStored_(p) {
+  var token = p[GN_PROP_.refresh];
+  if (!token) return true;
+  var env = p[GN_PROP_.env];
+  var settings = env === gnConfig_().env ? gnConfig_() : GN_ENVIRONMENTS_[env];
+  return settings ? gnRevoke_(token, settings) : false;
+}
+
+/**
+ * After a sign-in replaced the raw stored properties `p`, revoke the replaced
+ * refresh token: always when another environment issued it, and otherwise only
+ * when it is known to belong to another account. With the tenant setting
+ * "Refresh Token Revocation Deletes Grant" on, revoking a token of the same
+ * account would also revoke the new one. Call while holding the lock.
+ */
+function gnRevokeReplaced_(p, newSubject, newRefreshToken) {
+  var old = p[GN_PROP_.refresh];
+  if (!old || old === newRefreshToken) return;
+  if (p[GN_PROP_.env] !== gnConfig_().env) {
+    gnRevokeStored_(p);
+    return;
+  }
+  var oldSubject = p[GN_PROP_.subject];
+  if (oldSubject && newSubject && oldSubject !== String(newSubject)) gnRevoke_(old);
 }
 
 /**
@@ -303,53 +334,46 @@ function gnAuthStart() {
   };
 }
 
-/** Poll once for completion of the device flow. */
+/**
+ * Poll once for completion of the device flow. The code exchange, the save and
+ * the revocation of the replaced session run under one lock, so overlapping
+ * sign-ins and sign-outs can't interleave; when the lock is busy the poll just
+ * stays pending.
+ */
 function gnAuthPoll() {
   var cache = CacheService.getUserCache();
   var deviceCode = cache.get(gnDeviceCacheKey_());
   if (!deviceCode) return {status: 'expired'};
-  var r = gnAuthPost_('/oauth/token', {
-    grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-    client_id: gnConfig_().clientId,
-    device_code: deviceCode,
-  });
-  if (r.code === 200 && r.body.access_token) {
+  var out = gnWithSessionLock_(function (locked) {
+    if (!locked) return {result: {status: 'pending'}};
+    var r = gnAuthPost_('/oauth/token', {
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      client_id: gnConfig_().clientId,
+      device_code: deviceCode,
+    });
+    if (r.code !== 200 || !r.body.access_token) return {r: r};
     if (!r.body.refresh_token) {
-      return {status: 'error', message: 'Sign-in did not return a long-lived session. Contact Glassnode support.'};
+      return {result: {status: 'error', message: 'Sign-in did not return a long-lived session. Contact Glassnode support.'}};
     }
     var tokens = r.body;
-    var previous = null;
     try {
-      try {
-        cache.remove(gnDeviceCacheKey_()); // the code is single-use anyway
-      } catch (e) {
-        // Not fatal.
-      }
-      gnRequireSessionLock_(function () {
-        previous = gnReadSession_();
-        gnSaveTokens_(tokens, true);
-      });
+      cache.remove(gnDeviceCacheKey_()); // the code is single-use anyway
+    } catch (e) {
+      // Not fatal.
+    }
+    var replaced = gnStore_().getProperties();
+    try {
+      gnSaveTokens_(tokens, true);
     } catch (e) {
       // Auth0 issued a session that isn't stored anywhere: revoke it.
       gnRevoke_(tokens.refresh_token);
       throw new Error('Could not save the Glassnode session. Please sign in again.');
     }
-    // The replaced session stays valid at Auth0 until its inactivity limit:
-    // revoke it, but only when it is known to belong to another account. With
-    // the tenant setting "Refresh Token Revocation Deletes Grant" on, revoking
-    // a token of the same account would also revoke the new one.
-    var subject = gnIdClaims_(tokens.id_token).sub;
-    if (
-      previous.refreshToken &&
-      previous.refreshToken !== tokens.refresh_token &&
-      previous.subject &&
-      subject &&
-      previous.subject !== String(subject)
-    ) {
-      gnRevoke_(previous.refreshToken);
-    }
-    return {status: 'ok', user: gnReadSession_().user};
-  }
+    gnRevokeReplaced_(replaced, gnIdClaims_(tokens.id_token).sub, tokens.refresh_token);
+    return {result: {status: 'ok', user: gnReadSession_().user}};
+  });
+  if (out.result) return out.result;
+  var r = out.r;
   switch (r.body.error) {
     case 'authorization_pending':
       return {status: 'pending'};
@@ -374,8 +398,8 @@ function gnAuthPoll() {
 function gnAuthSignOut() {
   var revokeFailed = false;
   gnRequireSessionLock_(function () {
-    var s = gnReadSession_();
-    if (s.refreshToken) revokeFailed = !gnRevoke_(s.refreshToken);
+    // The raw properties: a session from another environment is revoked at its own tenant.
+    revokeFailed = !gnRevokeStored_(gnStore_().getProperties());
     gnClearSession_();
   });
   var status = gnAuthStatus();
