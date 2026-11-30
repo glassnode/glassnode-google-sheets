@@ -240,3 +240,34 @@ test('session: a network error on refresh also starts the cooldown', () => {
   assert.throws(() => env.ctx.gnGetAccessToken_(), /Could not refresh/);
   assert.strictEqual(env.fetches.length, 1);
 });
+
+test('session: a store read failing after Auth0 issued tokens revokes them', () => {
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'));
+  env.userCache.set('gn_device_sheet', 'device-code');
+  env.hooks.onGetProps = () => {
+    throw new Error('read failed');
+  };
+  assert.throws(() => env.ctx.gnAuthPoll(), /Could not save the Glassnode session/);
+  assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-new']);
+});
+
+test('session: a poll during the revocation of the replaced session stays pending', () => {
+  let held = false;
+  let inner = null;
+  const env = load(AUTH, (url, opts, ctx) => {
+    if (url.endsWith('/oauth/revoke') && inner === null) {
+      env.userCache.set('gn_device_sheet', 'device-code-2'); // another editor's own user cache
+      inner = ctx.gnAuthPoll();
+    }
+    return signInAs('b@example.test', 'auth0|b')(url, opts);
+  });
+  env.ctx.LockService.getDocumentLock = () => ({
+    tryLock: () => (held ? false : (held = true)),
+    releaseLock: () => (held = false),
+  });
+  seedSession(env.props, true);
+  env.userCache.set('gn_device_sheet', 'device-code');
+  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
+  assert.strictEqual(inner.status, 'pending');
+  assert.strictEqual(env.fetches.filter(f => grant(f.opts) === DEVICE).length, 1);
+});

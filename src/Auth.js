@@ -361,8 +361,9 @@ function gnAuthPoll() {
     } catch (e) {
       // Not fatal.
     }
-    var replaced = gnStore_().getProperties();
+    var replaced;
     try {
+      replaced = gnStore_().getProperties();
       gnSaveTokens_(tokens, true);
     } catch (e) {
       // Auth0 issued a session that isn't stored anywhere: revoke it.
