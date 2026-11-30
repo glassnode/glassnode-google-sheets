@@ -31,3 +31,16 @@ test('menu: a normal refresh re-enters every formula', () => {
   assert.strictEqual(env.ctx.gnRefreshAll(), 1);
   assert.deepStrictEqual(ranges.map(r => r.formula), formulas);
 });
+
+test('menu: one formula failing to re-enter does not stop the others', () => {
+  const env = load(['Config.js', 'Lib.js', 'Auth.js', 'Menu.js']);
+  const formulas = ['=GN_ASSETS()', '=GN_ASSETS(5)', '=GN_ASSETS(9)'];
+  const ranges = sheet(env, formulas);
+  const set = ranges[0].setFormula;
+  ranges[0].setFormula = v => {
+    if (v) throw new Error('protected range');
+    set(v);
+  };
+  assert.throws(() => env.ctx.gnRefreshAll(), /Could not re-enter 1/);
+  assert.deepStrictEqual(ranges.slice(1).map(r => r.formula), formulas.slice(1));
+});

@@ -45,3 +45,34 @@ test('api: a 429 with a reset of 0 waits before retrying', () => {
   assert.strictEqual(JSON.stringify(env.ctx.gnApiGet_('/v1/metadata/assets', {}, 60)), JSON.stringify(ASSETS));
   assert.ok(env.sleeps.some(ms => ms >= 1000), 'slept ' + JSON.stringify(env.sleeps));
 });
+
+test('api: a 401 that ends with another account signed in stops instead of mixing sessions', () => {
+  let calls = 0;
+  const env = load(FILES, (url, opts, ctx) => {
+    if (!url.includes('/v1/')) return null;
+    if (++calls === 1) {
+      ctx.gnSaveTokens_(
+        {access_token: 'access-b', refresh_token: 'refresh-b', expires_in: 3600, id_token: idToken('b@example.test', 'auth0|b')},
+        true
+      );
+      return {code: 401, body: {}};
+    }
+    return {body: ASSETS};
+  });
+  seedSession(env.props, true);
+  assert.throws(() => env.ctx.gnApiGet_('/v1/metadata/assets', {}, 60), /session changed/);
+  assert.strictEqual(calls, 1);
+});
+
+test('api: the rate-limit wait holds even when the shared cache write fails', () => {
+  let calls = 0;
+  const env = load(FILES, () =>
+    ++calls === 1 ? {code: 429, body: {}, headers: {'X-Rate-Limit-Reset': '3'}} : {body: ASSETS}
+  );
+  seedSession(env.props, true);
+  env.hooks.onCachePut = k => {
+    if (k.startsWith('gn:rl:')) throw new Error('cache unavailable');
+  };
+  assert.strictEqual(JSON.stringify(env.ctx.gnApiGet_('/v1/metadata/assets', {}, 60)), JSON.stringify(ASSETS));
+  assert.ok(env.sleeps.some(ms => ms >= 3000), 'slept ' + JSON.stringify(env.sleeps));
+});

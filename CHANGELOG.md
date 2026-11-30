@@ -10,12 +10,13 @@ versions: [Semantic Versioning](https://semver.org/).
 - The response cache key and the access token come from the same read of the
   session, so a sign-in by another account mid-request cannot file one account's
   data under the other's session.
-- A token refresh that lands after a sign-out or another sign-in no longer leaves
-  a token behind.
-- Sign-out reads, revokes and clears under one lock, keeps a sign-in that landed
-  meanwhile, and reports when Auth0 did not confirm the revocation.
-- Signing in with a different account revokes the previous account's refresh
-  token. A session that Auth0 issued but that could not be saved is revoked.
+- Every write to the stored session takes the document lock. Sign-in and
+  sign-out ask to try again when it is busy; a refresh without the lock serves
+  its formula but is not stored. Writes can no longer interleave.
+- Sign-out reports when Auth0 did not confirm the revocation.
+- Signing in with a different account (by Auth0 subject) revokes the previous
+  account's refresh token. A session that Auth0 issued but that could not be
+  saved is revoked.
 - A session left by another environment is revoked at its own tenant and
   cleared.
 - The sign-in link must be https on the configured Auth0 host; the sign-in tab
@@ -28,7 +29,9 @@ versions: [Semantic Versioning](https://semver.org/).
 - **Refresh all formulas** re-enters every formula even when it fails midway.
 - A rate limit reported with a reset of 0 waits at least a second before retrying.
 - After a failed token refresh, cells wait 30 seconds before calling Auth0 again.
-- A cache error no longer fails a formula.
+- A cache write error no longer fails a formula.
+- A formula whose session was replaced by another account mid-request asks for
+  a retry instead of mixing the two sessions.
 - `pick=constructor` and similar names report the field as not found.
 - Dates before 1970 and out-of-range serial numbers are refused.
 

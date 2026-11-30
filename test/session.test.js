@@ -4,25 +4,35 @@ const assert = require('node:assert');
 const {load, seedSession, idToken} = require('./harness');
 
 const AUTH = ['Config.js', 'Lib.js', 'Auth.js'];
+const DEVICE = 'urn:ietf:params:oauth:grant-type:device_code';
 const grant = opts => opts.payload && opts.payload.grant_type;
 const revokes = fetches => fetches.filter(f => f.url.endsWith('/oauth/revoke'));
+const signInAs = (email, sub, refresh) => (url, opts) =>
+  grant(opts) === DEVICE
+    ? {body: {access_token: 'access-new', refresh_token: refresh || 'refresh-new', expires_in: 3600, id_token: idToken(email, sub)}}
+    : null;
 
-test('session: a sign-out landing just before the refresh write leaves no access token', () => {
-  const env = load(AUTH, (url, opts) =>
-    grant(opts) === 'refresh_token' ? {body: {access_token: 'access-a2', expires_in: 3600}} : null
+test('session: without the lock, a refresh writes nothing to the stored session', () => {
+  const env = load(
+    AUTH,
+    (url, opts) => (grant(opts) === 'refresh_token' ? {body: {access_token: 'access-a2', expires_in: 3600}} : null),
+    {lock: false}
   );
   seedSession(env.props, false);
-  env.hooks.onSet = () => {
-    env.hooks.onSet = null;
-    env.ctx.gnClearSession_();
-  };
-  try {
-    env.ctx.gnGetAccessToken_();
-  } catch (e) {
-    // Either outcome is fine as long as no orphaned token stays behind.
-  }
-  assert.strictEqual(env.props.GN_ACCESS_TOKEN, undefined);
-  assert.strictEqual(env.props.GN_EXPIRES_AT, undefined);
+  let writes = 0;
+  env.hooks.onSet = () => writes++;
+  assert.strictEqual(env.ctx.gnGetAccessToken_(), 'access-a2');
+  assert.strictEqual(writes, 0);
+  assert.strictEqual(env.props.GN_ACCESS_TOKEN, 'access-a1');
+});
+
+test('session: without the lock, a dead refresh token does not clear the session', () => {
+  const env = load(AUTH, (url, opts) => (grant(opts) === 'refresh_token' ? {code: 403, body: {error: 'invalid_grant'}} : null), {
+    lock: false,
+  });
+  seedSession(env.props, false);
+  assert.throws(() => env.ctx.gnGetAccessToken_(), /expired/);
+  assert.strictEqual(env.props.GN_REFRESH_TOKEN, 'refresh-a');
 });
 
 test('session: sign-out reports a failed revoke', () => {
@@ -40,55 +50,85 @@ test('session: sign-out with a successful revoke does not report a failure', () 
   const status = env.ctx.gnAuthSignOut();
   assert.strictEqual(status.signedIn, false);
   assert.ok(!status.revokeFailed);
-});
-
-test('session: a sign-in landing during sign-out is kept', () => {
-  const env = load(AUTH, (url, opts, ctx) => {
-    if (url.endsWith('/oauth/revoke') && opts.payload.token === 'refresh-a') {
-      ctx.gnSaveTokens_(
-        {access_token: 'access-b', refresh_token: 'refresh-b', expires_in: 3600, id_token: idToken('b@example.test')},
-        true
-      );
-    }
-    return null;
-  });
-  seedSession(env.props, true);
-  env.ctx.gnAuthSignOut();
-  assert.strictEqual(env.props.GN_REFRESH_TOKEN, 'refresh-b');
-  assert.strictEqual(env.props.GN_USER, 'b@example.test');
-});
-
-test('session: signing in again revokes the previous refresh token', () => {
-  const env = load(AUTH, (url, opts) =>
-    grant(opts) === 'urn:ietf:params:oauth:grant-type:device_code'
-      ? {body: {access_token: 'access-b', refresh_token: 'refresh-b', expires_in: 3600, id_token: idToken('b@example.test')}}
-      : null
-  );
-  seedSession(env.props, true);
-  env.userCache.set('gn_device_sheet', 'device-code');
-  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
-  assert.strictEqual(env.props.GN_REFRESH_TOKEN, 'refresh-b');
   assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-a']);
 });
 
+test('session: sign-out without the lock asks to retry and changes nothing', () => {
+  const env = load(AUTH, () => null, {lock: false});
+  seedSession(env.props, true);
+  assert.throws(() => env.ctx.gnAuthSignOut(), /busy/);
+  assert.strictEqual(env.props.GN_REFRESH_TOKEN, 'refresh-a');
+  assert.strictEqual(revokes(env.fetches).length, 0);
+});
+
+test('session: a different account signing in revokes the previous refresh token', () => {
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'));
+  seedSession(env.props, true);
+  env.userCache.set('gn_device_sheet', 'device-code');
+  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
+  assert.strictEqual(env.props.GN_REFRESH_TOKEN, 'refresh-new');
+  assert.strictEqual(env.props.GN_SUBJECT, 'auth0|b');
+  assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-a']);
+});
+
+test('session: accounts are told apart by subject, not by the label', () => {
+  // Same label, different account: revoke.
+  let env = load(AUTH, signInAs('a@example.test', 'auth0|other'));
+  seedSession(env.props, true);
+  env.userCache.set('gn_device_sheet', 'device-code');
+  env.ctx.gnAuthPoll();
+  assert.strictEqual(revokes(env.fetches).length, 1);
+  // Same account with a new email: don't. With "Refresh Token Revocation
+  // Deletes Grant" on, that would revoke the new token too.
+  env = load(AUTH, signInAs('new@example.test', 'auth0|a'));
+  seedSession(env.props, true);
+  env.userCache.set('gn_device_sheet', 'device-code');
+  env.ctx.gnAuthPoll();
+  assert.strictEqual(revokes(env.fetches).length, 0);
+});
+
+test('session: a stored session without a subject is not revoked on sign-in', () => {
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'));
+  seedSession(env.props, true);
+  delete env.props.GN_SUBJECT; // stored before this release
+  env.userCache.set('gn_device_sheet', 'device-code');
+  env.ctx.gnAuthPoll();
+  assert.strictEqual(revokes(env.fetches).length, 0);
+});
+
 test('session: when the new session cannot be saved, its refresh token is revoked', () => {
-  const env = load(AUTH, (url, opts) =>
-    grant(opts) === 'urn:ietf:params:oauth:grant-type:device_code'
-      ? {body: {access_token: 'access-b', refresh_token: 'refresh-b', expires_in: 3600, id_token: idToken('b@example.test')}}
-      : null
-  );
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'));
   env.userCache.set('gn_device_sheet', 'device-code');
   env.hooks.onSet = () => {
     throw new Error('storage quota');
   };
-  let message = '';
-  try {
-    env.ctx.gnAuthPoll();
-  } catch (e) {
-    message = e.message;
-  }
-  assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-b']);
-  assert.ok(!/refresh-b|access-b/.test(message));
+  assert.throws(
+    () => env.ctx.gnAuthPoll(),
+    e => /Could not save the Glassnode session/.test(e.message) && !/refresh-new|access-new/.test(e.message)
+  );
+  assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-new']);
+});
+
+test('session: a sign-in without the lock revokes the unsaved session', () => {
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'), {lock: false});
+  env.userCache.set('gn_device_sheet', 'device-code');
+  assert.throws(() => env.ctx.gnAuthPoll(), /Could not save/);
+  assert.strictEqual(env.props.GN_REFRESH_TOKEN, undefined);
+  assert.deepStrictEqual(revokes(env.fetches).map(f => f.opts.payload.token), ['refresh-new']);
+});
+
+test('session: a device-cache error after sign-in does not lose the session', () => {
+  const env = load(AUTH, signInAs('b@example.test', 'auth0|b'));
+  env.userCache.set('gn_device_sheet', 'device-code');
+  env.ctx.CacheService.getUserCache = () => ({
+    get: () => 'device-code',
+    put: () => {},
+    remove: () => {
+      throw new Error('cache unavailable');
+    },
+  });
+  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
+  assert.strictEqual(env.props.GN_REFRESH_TOKEN, 'refresh-new');
 });
 
 test('session: a session from another environment is revoked there and cleared', () => {
@@ -134,15 +174,13 @@ test('session: after a failed refresh, cells wait before calling Auth0 again', (
   assert.strictEqual(env.fetches.length, 1);
 });
 
-test('session: the same account signing in again does not revoke its old token', () => {
-  // With "Refresh Token Revocation Deletes Grant" on, that would revoke the new token too.
-  const env = load(AUTH, (url, opts) =>
-    grant(opts) === 'urn:ietf:params:oauth:grant-type:device_code'
-      ? {body: {access_token: 'access-a9', refresh_token: 'refresh-a9', expires_in: 3600, id_token: idToken('a@example.test')}}
-      : null
-  );
-  seedSession(env.props, true);
-  env.userCache.set('gn_device_sheet', 'device-code');
-  assert.strictEqual(env.ctx.gnAuthPoll().status, 'ok');
-  assert.strictEqual(revokes(env.fetches).length, 0);
+test('session: a network error on refresh also starts the cooldown', () => {
+  const env = load(AUTH, (url, opts) => {
+    if (grant(opts) === 'refresh_token') throw new Error('DNS error');
+    return null;
+  });
+  seedSession(env.props, false);
+  assert.throws(() => env.ctx.gnGetAccessToken_(), /Could not refresh/);
+  assert.throws(() => env.ctx.gnGetAccessToken_(), /Could not refresh/);
+  assert.strictEqual(env.fetches.length, 1);
 });

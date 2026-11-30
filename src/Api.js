@@ -71,7 +71,6 @@ function gnApiGet_(path, params, ttlSeconds) {
   // another account in between cannot file this response under its session.
   var session = gnGetSession_();
   var token = session.accessToken;
-  var cacheable = true;
   var started = Date.now();
 
   var cache = CacheService.getDocumentCache();
@@ -97,11 +96,13 @@ function gnApiGet_(path, params, ttlSeconds) {
   }
 
   gnCachePut_(cache, flightKey, '1', GN_FLIGHT_TTL_S_);
+  var blockedUntil = 0;
   try {
     var refreshed = false;
     for (var attempt = 0; attempt < GN_MAX_ATTEMPTS_; attempt++) {
       // Shared rate-limit state: wait for the reset without spending a request.
-      var blockedUntil = Number(cache.get(rateKey)) || 0;
+      // Kept locally too, in case the shared write failed.
+      blockedUntil = Math.max(blockedUntil, Number(cache.get(rateKey)) || 0);
       if (blockedUntil > Date.now()) {
         // The jitter spreads out cells that were all waiting for the same reset.
         var waitMs = blockedUntil - Date.now() + 250 + Math.floor(Math.random() * 1750);
@@ -117,10 +118,12 @@ function gnApiGet_(path, params, ttlSeconds) {
         // Rejected before its advertised expiry: refresh once and retry.
         refreshed = true;
         var next = gnGetSession_(token);
+        // Another account signed in meanwhile: this call's cache and rate-limit
+        // keys belong to the old session, so stop rather than mix the two.
+        if (next.sessionId !== session.sessionId) {
+          throw new Error('The Glassnode session changed. Use Extensions > Glassnode > Retry failed formulas.');
+        }
         token = next.accessToken;
-        // Another account signed in meanwhile: return its data, but don't cache
-        // it under the session this call started with.
-        if (next.sessionId !== session.sessionId) cacheable = false;
         continue;
       }
 
@@ -143,12 +146,16 @@ function gnApiGet_(path, params, ttlSeconds) {
       } catch (e) {
         throw new Error('Glassnode returned a response that is not JSON for ' + path + '.');
       }
-      if (cacheable && text.length <= GN_CACHE_MAX_CHARS_) gnCachePut_(cache, key, text, ttlSeconds);
+      if (text.length <= GN_CACHE_MAX_CHARS_) gnCachePut_(cache, key, text, ttlSeconds);
       return data;
     }
-    throw new Error(gnRateLimitMessage_(Number(cache.get(rateKey)) || 0));
+    throw new Error(gnRateLimitMessage_(Math.max(blockedUntil, Number(cache.get(rateKey)) || 0)));
   } finally {
-    cache.remove(flightKey);
+    try {
+      cache.remove(flightKey);
+    } catch (e) {
+      // The marker expires on its own.
+    }
   }
 }
 

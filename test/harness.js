@@ -19,8 +19,10 @@ function cacheOf(map, hooks) {
  * @param {string[]} files Files under src/ to load, in order.
  * @param {function(string, Object, Object): ?Object} respond Returns
  *     {code, body, headers} for a fetch; default 200 with {}.
+ * @param {{lock: boolean}=} opts lock: false makes the document lock unavailable.
  */
-function load(files, respond) {
+function load(files, respond, opts) {
+  const lockFree = !!(opts && opts.lock === false);
   const props = {};
   const docCache = new Map();
   const userCache = new Map();
@@ -42,8 +44,7 @@ function load(files, respond) {
   };
   const ctx = {
     PropertiesService: {getDocumentProperties: () => store, getScriptProperties: () => ({getProperty: () => null})},
-    // The lock is unavailable: the worst case, where only the session checks protect.
-    LockService: {getDocumentLock: () => ({tryLock: () => false, releaseLock: () => {}})},
+    LockService: {getDocumentLock: () => ({tryLock: () => !lockFree, releaseLock: () => {}})},
     CacheService: {getUserCache: () => cacheOf(userCache, hooks), getDocumentCache: () => cacheOf(docCache, hooks)},
     SpreadsheetApp: {
       getActive: () => ({getId: () => 'sheet', getSpreadsheetTimeZone: () => 'Etc/UTC'}),
@@ -87,11 +88,12 @@ function seedSession(props, valid) {
     GN_REFRESH_TOKEN: 'refresh-a',
     GN_EXPIRES_AT: valid ? String(Date.now() + 3600 * 1000) : '1',
     GN_USER: 'a@example.test',
+    GN_SUBJECT: 'auth0|a',
     GN_SESSION_ID: 'session-a',
     GN_SESSION_ENV: 'prod',
   });
 }
 
-const idToken = email => 'x.' + Buffer.from(JSON.stringify({email})).toString('base64url') + '.y';
+const idToken = (email, sub) => 'x.' + Buffer.from(JSON.stringify({email, sub})).toString('base64url') + '.y';
 
 module.exports = {load, seedSession, idToken};
