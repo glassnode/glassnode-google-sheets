@@ -37,7 +37,8 @@ only, through `scripts/release.sh` (see [Releasing](#releasing)). The sidebar sh
 `.clasp.json` names the Apps Script project to push to. It isn't committed: copy
 `.clasp.json.example` to `.clasp.json` and fill in the project's script ID and its
 spreadsheet's ID (ask a code owner for the shared development project). To work on your own
-copy instead, run `clasp create-script --type sheets --rootDir src`, which writes
+copy instead, run `clasp create-script --type sheets --rootDir src` (clasp 3; clasp 2:
+`clasp create`), which writes
 `.clasp.json`, and restore `src/appsscript.json` afterwards, because `clasp` overwrites it.
 
 The repository only knows production. To run against a development backend, ask a code
@@ -91,14 +92,20 @@ No tag, no deploy: the production Apps Script project runs only a `v<version>` t
    git switch --detach v<version>
    npm run release
    ```
-   `scripts/release.sh` refuses anything but a clean checkout of a release tag that is on
-   `origin/main` and matches `package.json`, including a local `src/Config.local.js`. It
-   uploads a copy of `src/` with a generated `Build.js` (tag and commit) and records an
-   Apps Script version named `v<version> <commit>`, so the project's version history says
-   what was deployed.
+   `scripts/release.sh` (clasp 2 or 3) checks before it uploads anything: HEAD must be
+   the annotated tag `v<version>` that `package.json` names, published on `origin` and on
+   `origin/main`, in a clean checkout with no local files in `src/` (such as
+   `src/Config.local.js`). It uploads the tagged commit's own `src/` files (not the working
+   tree) plus a generated `Build.js` with the tag and commit, using `clasp push --force`.
+   Then it records an Apps Script version described as `v<version> <commit>`, so the
+   project's version history says what was deployed.
+
+   The project runs the new code as soon as the push finishes. If recording the version
+   fails, the script says so and prints the command to record it by hand.
 4. Open a spreadsheet that uses the add-on: the sidebar shows `v<version> · <commit>`.
    Smoke-test sign-in and a formula.
 5. Create the GitHub Release for the tag, with the `CHANGELOG.md` section as its notes.
 
-The add-on is not published to the Google Workspace Marketplace yet; spreadsheets bound to
-the production project get a release as soon as step 3 finishes.
+The add-on is not published to the Google Workspace Marketplace yet; spreadsheets that use
+the production project get a release as soon as the push in step 3 finishes. Release one
+version at a time: the script doesn't guard against two maintainers pushing at once.
