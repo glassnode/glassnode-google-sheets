@@ -6,20 +6,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function load(onRefresh) {
+function load(onRefresh, locked) {
   const props = {};
   const ctx = {
     PropertiesService: {
       getDocumentProperties: () => ({
         getProperties: () => ({...props}),
+        getProperty: k => (k in props ? props[k] : null),
         setProperties: p => Object.assign(props, p),
         setProperty: (k, v) => (props[k] = v),
         deleteProperty: k => delete props[k],
       }),
     },
-    // The lock is unavailable: the worst case, where only the session check protects.
-    LockService: {getDocumentLock: () => ({tryLock: () => false, releaseLock: () => {}})},
-    CacheService: {getUserCache: () => ({get: () => null, put: () => {}, remove: () => {}})},
+    // Unless `locked`, the lock is unavailable: the worst case, where only the session check protects.
+    LockService: {getDocumentLock: () => ({tryLock: () => !!locked, releaseLock: () => {}})},
+    CacheService: {
+      getUserCache: () => ({get: () => null, put: () => {}, remove: () => {}}),
+      getDocumentCache: () => ({get: () => null, put: () => {}, remove: () => {}}),
+    },
     SpreadsheetApp: {getActive: () => ({getId: () => 'sheet'})},
     Utilities: {
       getUuid: () => 'session-' + Math.random(),
@@ -71,7 +75,13 @@ test('auth: a new sign-in during a refresh keeps the new account whole', () => {
 });
 
 test('auth: a normal refresh is saved', () => {
-  const {ctx, props} = load(() => ({access_token: 'access-a2', expires_in: 3600}));
+  const {ctx, props} = load(() => ({access_token: 'access-a2', expires_in: 3600}), true);
   assert.strictEqual(ctx.gnGetAccessToken_(), 'access-a2');
   assert.strictEqual(props.GN_ACCESS_TOKEN, 'access-a2');
+});
+
+test('auth: without the lock, a refresh serves the call but is not stored', () => {
+  const {ctx, props} = load(() => ({access_token: 'access-a2', expires_in: 3600}));
+  assert.strictEqual(ctx.gnGetAccessToken_(), 'access-a2');
+  assert.strictEqual(props.GN_ACCESS_TOKEN, 'access-a1');
 });

@@ -154,3 +154,40 @@ test('session: same only while refresh token and session ID are unchanged', () =
   assert.strictEqual(lib.gnSameSession_(a, {refreshToken: 'r2', sessionId: 's2'}), false);
   assert.strictEqual(lib.gnSameSession_({refreshToken: '', sessionId: ''}, {refreshToken: '', sessionId: ''}), false);
 });
+
+test('params: api_key is refused in any letter case', () => {
+  for (const item of ['API_KEY=x', 'Api_Key=x', 'api_key=x']) {
+    assert.throws(() => lib.gnParseParams_([item]), /api_key is not supported/, item);
+  }
+});
+
+test('params: a, s and u are set by the function arguments, not by parameters', () => {
+  for (const item of ['a=ETH', 's=0', 'u=1', 'A=ETH']) {
+    assert.throws(() => lib.gnParseParams_([item]), /set by the function arguments/, item);
+  }
+  assert.deepStrictEqual(lib.gnParseParams_(['i=1h']).params, {i: '1h'});
+});
+
+test('shape: pick of an inherited name reports the field as missing', () => {
+  const rows = [{t: 1735689600, o: {a: 1}}];
+  for (const pick of ['constructor', 'toString', '__proto__']) {
+    assert.throws(() => lib.gnShapeMetric_(rows, '/m', false, pick, iso), /not found/, pick);
+  }
+});
+
+test('date: years before 1970 and serial numbers out of range are refused', () => {
+  for (const bad of ['0099-01-01', '1969-12-31', 25568, 2958466, 1e15]) {
+    assert.throws(() => lib.gnDateToUnix_(bad, fmtUtc, 'startDate'), /startDate/, String(bad));
+  }
+  assert.strictEqual(lib.gnDateToUnix_('1970-01-01', fmtUtc, 's'), 0);
+  assert.strictEqual(lib.gnDateToUnix_(25569, fmtUtc, 's'), 0);
+});
+
+test('rate limit: how long to block other cells', () => {
+  const block = lib.gnRateBlockMs_;
+  assert.strictEqual(block(429, {remaining: null, resetMs: 0}), 1000);
+  assert.strictEqual(block(200, {remaining: 0, resetMs: 0}), 1000);
+  assert.strictEqual(block(429, {remaining: null, resetMs: 5000}), 5000);
+  assert.strictEqual(block(429, {remaining: null, resetMs: null}), null);
+  assert.strictEqual(block(200, {remaining: 5, resetMs: 5000}), null);
+});

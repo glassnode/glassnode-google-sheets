@@ -6,6 +6,12 @@
 var GN_DAY_SECONDS_ = 86400;
 // Days between the Sheets serial-number epoch (1899-12-30) and 1970-01-01.
 var GN_SERIAL_UNIX_OFFSET_DAYS_ = 25569;
+// Serial number of 9999-12-31, the last day Sheets can show.
+var GN_SERIAL_MAX_ = 2958465;
+// Parameters the function arguments set. A "key=value" argument may not override them.
+var GN_RESERVED_PARAMS_ = ['a', 's', 'u'];
+// Shortest wait after the API reports the rate limit used up.
+var GN_MIN_RATE_WAIT_MS_ = 1000;
 
 /**
  * Convert a date argument from a cell into unix seconds at UTC midnight.
@@ -23,13 +29,16 @@ function gnDateToUnix_(value, formatInSheetTz, name) {
     if (isNaN(value.getTime())) throw new Error(name + ' is not a valid date.');
     ymd = formatInSheetTz(value);
   } else if (typeof value === 'number') {
-    if (!isFinite(value) || value < 1) throw new Error(name + ' is not a valid date.');
+    if (!isFinite(value) || value < GN_SERIAL_UNIX_OFFSET_DAYS_ || value > GN_SERIAL_MAX_) {
+      throw new Error(name + ' is not a valid date (1970-01-01 or later).');
+    }
     return Math.floor(value - GN_SERIAL_UNIX_OFFSET_DAYS_) * GN_DAY_SECONDS_;
   } else if (typeof value === 'string') {
     ymd = value.trim();
   }
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '');
   if (!m) throw new Error(name + ' must be a date cell or a "YYYY-MM-DD" string.');
+  if (+m[1] < 1970) throw new Error(name + ' must be 1970-01-01 or later: ' + ymd);
   var ms = Date.UTC(+m[1], +m[2] - 1, +m[3]);
   var check = new Date(ms);
   if (check.getUTCMonth() !== +m[2] - 1 || check.getUTCDate() !== +m[3]) {
@@ -58,7 +67,11 @@ function gnParseParams_(args) {
     var key = i > 0 ? item.slice(0, i).trim() : '';
     var val = i > 0 ? item.slice(i + 1).trim() : '';
     if (!key || !val) throw new Error('Invalid parameter "' + item + '". Use "key=value", e.g. "e=binance".');
-    if (key === 'api_key') throw new Error('api_key is not supported. Sign in via Extensions > Glassnode.');
+    var lower = key.toLowerCase();
+    if (lower === 'api_key') throw new Error('api_key is not supported. Sign in via Extensions > Glassnode.');
+    if (GN_RESERVED_PARAMS_.indexOf(lower) !== -1) {
+      throw new Error('"' + key + '" is set by the function arguments (asset, startDate, endDate), not by a parameter.');
+    }
     if (key === 'pick') out.pick = val;
     else out.params[key] = val;
   });
@@ -107,7 +120,7 @@ function gnShapeMetric_(rows, metric, single, pick, toCellDate) {
     );
   }
 
-  var seen = {};
+  var seen = Object.create(null);
   rows.forEach(function (r) {
     Object.keys(r.o || {}).forEach(function (k) {
       seen[k] = true;
@@ -115,7 +128,7 @@ function gnShapeMetric_(rows, metric, single, pick, toCellDate) {
   });
   var keys = Object.keys(seen).sort();
   if (pick) {
-    if (!seen[pick]) throw new Error('Field "' + pick + '" not found. Available: ' + keys.join(', '));
+    if (seen[pick] !== true) throw new Error('Field "' + pick + '" not found. Available: ' + keys.join(', '));
     keys = [pick];
   }
   var values = function (r) {
@@ -183,6 +196,30 @@ function gnParseRateLimit_(headers, nowMs) {
   return {remaining: num(h['x-rate-limit-remaining']), resetMs: resetMs};
 }
 
+/** Caching is an optimisation only: a CacheService error must not fail the caller. */
+function gnCachePut_(cache, key, value, ttlSeconds) {
+  try {
+    cache.put(key, value, ttlSeconds);
+  } catch (e) {
+    // Carry on uncached.
+  }
+}
+
+/**
+ * How long other cells should hold off after this response, or null when the
+ * rate limit is not used up. A reset of 0 still waits a little, so cells do not
+ * retry at once.
+ *
+ * @param {number} code HTTP status.
+ * @param {{remaining: ?number, resetMs: ?number}} rate From gnParseRateLimit_.
+ * @return {?number} Milliseconds.
+ */
+function gnRateBlockMs_(code, rate) {
+  if (code !== 429 && rate.remaining !== 0) return null;
+  if (rate.resetMs === null) return null;
+  return Math.max(GN_MIN_RATE_WAIT_MS_, rate.resetMs);
+}
+
 /**
  * Choose the environment: the requested one when it exists, else the default.
  * An unknown name is an error rather than a silent fall-back, so a typo in
@@ -211,6 +248,16 @@ function gnIsMetricPath_(metric) {
 }
 
 /**
+ * True when a sign-in link from Auth0 is https on the configured auth host.
+ *
+ * @param {*} link verification_uri_complete from the device-code response.
+ * @param {string} authDomain For example "https://auth.glassnode.com".
+ */
+function gnIsAuthLink_(link, authDomain) {
+  return typeof link === 'string' && /^https:\/\//.test(authDomain) && link.indexOf(authDomain + '/') === 0;
+}
+
+/**
  * True when the stored session is still the one a token request started
  * from. A refresh that finishes after a sign-out or a new sign-in must not
  * write its result over the newer state.
@@ -223,6 +270,8 @@ if (typeof module !== 'undefined') {
   module.exports = {
     gnIsMetricPath_: gnIsMetricPath_,
     gnSameSession_: gnSameSession_,
+    gnIsAuthLink_: gnIsAuthLink_,
+    gnCachePut_: gnCachePut_,
     gnDateToUnix_: gnDateToUnix_,
     gnParseParams_: gnParseParams_,
     gnQueryString_: gnQueryString_,
@@ -230,6 +279,7 @@ if (typeof module !== 'undefined') {
     gnJwtPayload_: gnJwtPayload_,
     gnMetricTtl_: gnMetricTtl_,
     gnParseRateLimit_: gnParseRateLimit_,
+    gnRateBlockMs_: gnRateBlockMs_,
     gnPickEnvironment_: gnPickEnvironment_,
   };
 }
