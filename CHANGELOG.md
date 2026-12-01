@@ -3,7 +3,15 @@
 All notable changes, newest first. Format: [Keep a Changelog](https://keepachangelog.com/),
 versions: [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- The sidebar shows which release the add-on runs (`v<version> · <commit>`), or
+  "development build".
+- `scripts/release.sh` (`npm run release`) pushes a release tag from a clean checkout and
+  records the tag and commit in the Apps Script project's version history. It replaces
+  `npm run push`.
 
 ### Changed
 

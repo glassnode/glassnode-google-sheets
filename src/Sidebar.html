@@ -60,6 +60,7 @@
       <li><code>=GN_METRIC("ETH", "/distribution/balance_exchanges", A1, B1, "e=binance")</code><br />extra API parameters as "key=value"</li>
     </ul>
     <p class="muted" style="margin-top: 10px">Dates are UTC.</p>
+    <p id="build" class="muted"></p>
 
     <script>
       var pollTimer = null;
@@ -79,6 +80,7 @@
         loadStatus();
       }
       function render(status) {
+        if (status.build) $('build').textContent = status.build;
         if (status.env !== undefined) {
           $('env').textContent = status.env ? 'Environment: ' + status.env : '';
           $('env').classList.toggle('hidden', !status.env);
