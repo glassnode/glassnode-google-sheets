@@ -23,3 +23,5 @@ node_modules/
 
 # clasp: project IDs stay local; copy .clasp.json.example
 .clasp.json
+# Development environments (see src/Config.js); clasp still pushes them
+src/*.local.js

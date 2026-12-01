@@ -36,6 +36,20 @@ spreadsheet's ID (ask a code owner for the shared development project). To work 
 copy instead, run `clasp create-script --type sheets --rootDir src`, which writes
 `.clasp.json`, and restore `src/appsscript.json` afterwards, because `clasp` overwrites it.
 
+The repository only knows production. To run against a development backend, ask a code
+owner for its settings, then in your working copy only:
+
+1. Create `src/Config.local.js` (git-ignored; `clasp push` uploads it) defining
+   `GN_LOCAL_ENVIRONMENTS_`, as shown at the top of `src/Config.js`.
+2. Add that environment's auth and API hosts to `urlFetchWhitelist` in
+   `src/appsscript.json`. Don't commit this: a test fails when the allow-list holds hosts
+   other than production's.
+3. Set the script property `GN_ENV` to the environment's name in the Apps Script project.
+
+A stored session is matched by environment name only. If you point a name at a different
+backend (auth domain, audience, API or client ID), use a new name, or signed-in spreadsheets
+would send their old tokens to the new backend.
+
 ## Commit messages
 
 Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
