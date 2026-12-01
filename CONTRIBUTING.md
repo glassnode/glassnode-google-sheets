@@ -30,6 +30,10 @@ can edit the Apps Script project.
 clasp push     # upload src/ to the Apps Script project in .clasp.json
 ```
 
+Push a working copy only to a development project. The production project gets releases
+only, through `scripts/release.sh` (see [Releasing](#releasing)). The sidebar shows
+"development build" for a working-copy push and the tag and commit for a release.
+
 `.clasp.json` names the Apps Script project to push to. It isn't committed: copy
 `.clasp.json.example` to `.clasp.json` and fill in the project's script ID and its
 spreadsheet's ID (ask a code owner for the shared development project). To work on your own
@@ -61,18 +65,40 @@ any other change to the add-on patch. The PR title follows the same format.
 ## Making a change
 
 1. Open a PR against `main`. CI must pass.
-2. Bump the version in `package.json` following semantic versioning.
-3. Add an entry for that version at the top of [CHANGELOG.md](CHANGELOG.md).
-4. A code owner approves and merges.
-
-Steps 2 and 3 apply to changes to the add-on itself (anything in `src/`); skip them for
-docs-, CI- and tooling-only changes.
+2. For a change to the add-on itself (anything in `src/`), add a line under
+   `## [Unreleased]` at the top of [CHANGELOG.md](CHANGELOG.md), with security fixes under
+   **Security**. Don't bump the version; the release PR does.
+3. A code owner approves and merges.
 
 ## Releasing
 
-1. Merge release PRs one at a time.
-2. A code owner with the Maintain role tags `v<version>` on `main` and creates the GitHub
-   Release from the `CHANGELOG.md` section.
+No tag, no deploy: the production Apps Script project runs only a `v<version>` tag on
+`main`, pushed from a clean checkout of that tag.
 
-The add-on is not published to the Google Workspace Marketplace, so a release is the tag
-and the GitHub Release.
+1. Open a release PR: bump `version` in `package.json` (semantic versioning: breaking
+   major, `feat` minor, anything else patch) and turn `## [Unreleased]` in `CHANGELOG.md`
+   into `## [<version>] - <date>`. Merge it.
+2. A code owner with the Maintain or Admin role tags the squash commit on `main` and pushes
+   the tag. Tags aren't moved afterwards; a fix ships as a new version.
+   ```bash
+   git switch main && git pull
+   git tag -a v<version> -m "v<version>" && git push origin v<version>
+   ```
+3. A maintainer with edit access to the production Apps Script project pushes the tag,
+   with `.clasp.json` naming that project and [`clasp`](https://github.com/google/clasp)
+   logged in:
+   ```bash
+   git switch --detach v<version>
+   npm run release
+   ```
+   `scripts/release.sh` refuses anything but a clean checkout of a release tag that is on
+   `origin/main` and matches `package.json`, including a local `src/Config.local.js`. It
+   uploads a copy of `src/` with a generated `Build.js` (tag and commit) and records an
+   Apps Script version named `v<version> <commit>`, so the project's version history says
+   what was deployed.
+4. Open a spreadsheet that uses the add-on: the sidebar shows `v<version> · <commit>`.
+   Smoke-test sign-in and a formula.
+5. Create the GitHub Release for the tag, with the `CHANGELOG.md` section as its notes.
+
+The add-on is not published to the Google Workspace Marketplace yet; spreadsheets bound to
+the production project get a release as soon as step 3 finishes.

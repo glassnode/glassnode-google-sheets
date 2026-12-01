@@ -271,3 +271,10 @@ test('session: a poll during the revocation of the replaced session stays pendin
   assert.strictEqual(inner.status, 'pending');
   assert.strictEqual(env.fetches.filter(f => grant(f.opts) === DEVICE).length, 1);
 });
+
+test('session: the status names the build the add-on runs', () => {
+  const env = load(AUTH, () => null);
+  assert.strictEqual(env.ctx.gnAuthStatus().build, 'development build');
+  env.ctx.GN_BUILD_ = {version: 'v0.3.0', commit: '18edcd0a4d1e0000000000000000000000000000'};
+  assert.strictEqual(env.ctx.gnAuthStatus().build, 'v0.3.0 · 18edcd0');
+});

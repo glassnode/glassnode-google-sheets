@@ -1,12 +1,12 @@
 {
   "name": "glassnode-google-sheets",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Glassnode add-on for Google Sheets",
   "scripts": {
-    "lint": "for f in src/*.js test/*.js; do node --check \"$f\" || exit 1; done",
+    "lint": "for f in src/*.js test/*.js; do node --check \"$f\" || exit 1; done && bash -n scripts/release.sh",
     "test": "node --test test/*.test.js",
-    "push": "clasp push"
+    "release": "scripts/release.sh"
   },
   "license": "Apache-2.0"
 }

@@ -296,13 +296,27 @@ function gnDeviceCacheKey_() {
 // only, never tokens or the device code.
 // ---------------------------------------------------------------------------
 
+/**
+ * The release this code came from: scripts/release.sh adds GN_BUILD_ to the
+ * upload. A push from a working copy has none.
+ */
+function gnBuildLabel_() {
+  if (typeof GN_BUILD_ === 'undefined' || !GN_BUILD_) return 'development build';
+  return GN_BUILD_.version + ' · ' + String(GN_BUILD_.commit).slice(0, 7);
+}
+
 /** Current sign-in state for the sidebar. */
 function gnAuthStatus() {
   gnDropForeignSession_();
   var s = gnReadSession_();
   var env = gnConfig_().env;
   // The environment is only reported when it is not production.
-  return {signedIn: !!(s.refreshToken || gnAccessValid_(s)), user: s.user, env: env === GN_DEFAULT_ENV_ ? '' : env};
+  return {
+    signedIn: !!(s.refreshToken || gnAccessValid_(s)),
+    user: s.user,
+    env: env === GN_DEFAULT_ENV_ ? '' : env,
+    build: gnBuildLabel_(),
+  };
 }
 
 /** Start the device flow. Returns the code and link to show to the user. */
