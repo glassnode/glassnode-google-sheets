@@ -97,11 +97,14 @@ No tag, no deploy: the production Apps Script project runs only a `v<version>` t
    `origin/main`, in a clean checkout with no local files in `src/` (such as
    `src/Config.local.js`). It uploads the tagged commit's own `src/` files (not the working
    tree) plus a generated `Build.js` with the tag and commit, using `clasp push --force`.
-   Then it records an Apps Script version described as `v<version> <commit>`, so the
-   project's version history says what was deployed.
+   It reads the project back with `clasp pull` and checks that it matches, because some
+   clasp versions report a rejected upload as success. Only then does it record an Apps
+   Script version described as `v<version> <commit>`, so the project's version history
+   says what was deployed.
 
-   The project runs the new code as soon as the push finishes. If recording the version
-   fails, the script says so and prints the command to record it by hand.
+   The project runs the new code as soon as the push finishes. If the read-back doesn't
+   match or recording the version fails, the script says so and records nothing; check the
+   sidebar and the clasp output, then push again or record the version by hand.
 4. Open a spreadsheet that uses the add-on: the sidebar shows `v<version> · <commit>`.
    Smoke-test sign-in and a formula.
 5. Create the GitHub Release for the tag, with the `CHANGELOG.md` section as its notes.

@@ -16,11 +16,14 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 't@example.test',
 };
 
-function setup({claspVersion = '3.0.6', failOn = ''} = {}) {
+function setup({claspVersion = '3.0.6', failOn = '', silentPush = false} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gn-release-'));
   const repo = path.join(root, 'repo');
   const origin = path.join(root, 'origin.git');
   const log = path.join(root, 'clasp.log');
+  const remote = path.join(root, 'remote'); // what the fake Apps Script project holds
+  fs.mkdirSync(remote);
+  fs.writeFileSync(path.join(remote, 'Old.js'), 'var old = 1;\n');
   const git = (...args) =>
     execFileSync('git', args, {cwd: repo, env: {...process.env, ...GIT_ENV}, stdio: 'pipe'}).toString().trim();
   fs.mkdirSync(path.join(repo, 'src'), {recursive: true});
@@ -54,6 +57,8 @@ for a in "$@"; do echo "argv:$a" >> "${log}"; done
 echo "config:$(cat .clasp.json | tr -d ' \\n')" >> "${log}"
 if [ "$1" = "push" ]; then (cd src && find . -type f | sort) >> "${log}"; (cd src && find . -type f | sort | xargs cat) >> "${log}"; fi
 [ "$1" = "${failOn}" ] && exit 1
+if [ "$1" = "push" ] && [ "${silentPush ? 1 : 0}" = 0 ]; then rm -rf "${remote}" && cp -R src "${remote}"; fi
+if [ "$1" = "pull" ]; then mkdir -p src && cp -R "${remote}/." src/; fi
 exit 0
 `
   );
@@ -80,13 +85,14 @@ test('release: pushes the tagged commit and records the tag and commit', () => {
   assert.strictEqual(res.status, 0, res.stderr);
   const log = r.read();
   const calls = log.split('call\n').slice(1);
-  assert.strictEqual(calls.length, 2);
+  assert.strictEqual(calls.length, 3);
+  assert.match(calls[1], /^argv:pull\n/);
   // push --force, with a .clasp.json reduced to the target project.
   assert.match(calls[0], /^argv:push\nargv:--force\nconfig:\{"scriptId":"fake-script","rootDir":"src"\}\n/);
   assert.match(calls[0], /^\.\/Build\.js\n\.\/Code\.js\n\.\/appsscript\.json\n/m);
   assert.ok(calls[0].includes(`var GN_BUILD_ = {version: 'v1.2.3', commit: '${sha}'};`), calls[0]);
   // The description is one argument.
-  assert.match(calls[1], new RegExp(`^argv:create-version\\nargv:v1\\.2\\.3 ${sha}\\n`));
+  assert.match(calls[2], new RegExp(`^argv:create-version\\nargv:v1\\.2\\.3 ${sha}\\n`));
   assert.strictEqual(r.git('status', '--porcelain', '--ignored', '--', 'src'), '', 'nothing written to src/');
 });
 
@@ -212,5 +218,32 @@ test('release: uploads the committed bytes, not the working tree', () => {
   const res = r.run();
   assert.strictEqual(res.status, 0, res.stderr);
   assert.ok(!r.read().includes('tampered'));
+  assert.ok(r.read().includes('var x = 1;'));
+});
+
+test('release: a push that reports success but changed nothing records nothing', () => {
+  const r = setup({silentPush: true});
+  const res = r.run();
+  assert.notStrictEqual(res.status, 0);
+  assert.match(res.stderr, /does not match v1\.2\.3 after the push/);
+  assert.ok(!/create-version/.test(r.read()));
+});
+
+test('release: local archive attributes cannot drop files from the upload', () => {
+  const r = setup();
+  fs.writeFileSync(path.join(r.repo, '.git', 'info', 'attributes'), 'src/Code.js export-ignore\n');
+  const res = r.run();
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(r.read(), /^\.\/Code\.js$/m);
+});
+
+test('release: local replacement objects cannot change the upload', () => {
+  const r = setup();
+  const original = r.git('rev-parse', 'HEAD:src/Code.js');
+  const fake = execFileSync('git', ['hash-object', '-w', '--stdin'], {cwd: r.repo, input: 'var replaced = 1;\n'}).toString().trim();
+  r.git('replace', original, fake);
+  const res = r.run();
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.ok(!r.read().includes('replaced'));
   assert.ok(r.read().includes('var x = 1;'));
 });
