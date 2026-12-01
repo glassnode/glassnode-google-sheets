@@ -45,8 +45,10 @@ test('config: GN_ENV can select an environment from Config.local.js', () => {
 
 test('config: Config.local.js cannot replace production', () => {
   const cfg = load({prod: DEV}).gnConfig_();
-  assert.strictEqual(cfg.env, 'prod');
-  assert.strictEqual(cfg.apiBase, 'https://api.glassnode.com');
+  const clean = load().gnConfig_();
+  for (const k of ['env', 'authDomain', 'audience', 'apiBase', 'clientId']) {
+    assert.strictEqual(cfg[k], clean[k], k);
+  }
 });
 
 test('config: without Config.local.js an unknown GN_ENV is an error', () => {

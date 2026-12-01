@@ -46,6 +46,10 @@ owner for its settings, then in your working copy only:
    other than production's.
 3. Set the script property `GN_ENV` to the environment's name in the Apps Script project.
 
+A stored session is matched by environment name only. If you point a name at a different
+backend (auth domain, audience, API or client ID), use a new name, or signed-in spreadsheets
+would send their old tokens to the new backend.
+
 ## Commit messages
 
 Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):

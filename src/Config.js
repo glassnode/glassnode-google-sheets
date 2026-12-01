@@ -16,6 +16,10 @@
  * deployment and cannot be changed from a spreadsheet. A local file cannot
  * replace production.
  *
+ * Stored sessions are matched by environment name only. When an environment's
+ * auth domain, audience, API or client ID changes, give it a new name, or the
+ * old session's tokens would be sent to the new backend.
+ *
  * The client ID is a public OAuth client (device flow, no secret).
  */
 var GN_ENVIRONMENTS_ = {
