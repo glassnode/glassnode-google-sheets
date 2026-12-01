@@ -67,6 +67,10 @@ while IFS= read -r -d '' entry; do
   path=${entry#*$'\t'}
   mode=${meta%% *}
   [ "$mode" = 100644 ] || [ "$mode" = 100755 ] || die "src/ has entries that are not regular files: $path"
+  case "/$path/" in
+    */../* | */./* | *//*) die "unsafe path in $tag: $path" ;;
+  esac
+  [[ $path == src/* ]] || die "unexpected path in $tag: $path"
   mkdir -p "$work/$(dirname "$path")"
   git cat-file blob "${meta##* }" >"$work/$path" || die "could not read $path from $tag."
 done <"$listing"
