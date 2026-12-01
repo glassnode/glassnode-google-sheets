@@ -185,14 +185,14 @@ test('release: refuses a symlink in src/ and leaves its target alone', () => {
   fs.writeFileSync(outside, 'sentinel');
   r.retag();
   r.git('switch', '-q', 'main');
-  fs.symlinkSync(outside, path.join(r.repo, 'src', 'Build.js'));
+  fs.symlinkSync(outside, path.join(r.repo, 'src', 'Link.js'));
   r.git('add', '-A');
   r.git('commit', '-q', '-m', 'link');
   r.git('push', '-q', 'origin', 'main');
   r.git('tag', '-a', 'v1.2.3', '-m', 'v1.2.3');
   r.git('push', '-q', 'origin', 'v1.2.3');
   r.git('switch', '-q', '--detach', 'v1.2.3');
-  refused(r, r.run(), /not regular files: src\/Build\.js/);
+  refused(r, r.run(), /not regular files: src\/Link\.js/);
   assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'sentinel');
 });
 
@@ -246,4 +246,17 @@ test('release: local replacement objects cannot change the upload', () => {
   assert.strictEqual(res.status, 0, res.stderr);
   assert.ok(!r.read().includes('replaced'));
   assert.ok(r.read().includes('var x = 1;'));
+});
+
+test('release: refuses a tag without a manifest', () => {
+  const r = setup();
+  r.retag();
+  r.git('switch', '-q', 'main');
+  r.git('rm', '-q', 'src/appsscript.json');
+  r.git('commit', '-q', '-m', 'no manifest');
+  r.git('push', '-q', 'origin', 'main');
+  r.git('tag', '-a', 'v1.2.3', '-m', 'v1.2.3');
+  r.git('push', '-q', 'origin', 'v1.2.3');
+  r.git('switch', '-q', '--detach', 'v1.2.3');
+  refused(r, r.run(), /has no src\/appsscript\.json/);
 });

@@ -102,9 +102,12 @@ No tag, no deploy: the production Apps Script project runs only a `v<version>` t
    Script version described as `v<version> <commit>`, so the project's version history
    says what was deployed.
 
-   The project runs the new code as soon as the push finishes. If the read-back doesn't
-   match or recording the version fails, the script says so and records nothing; check the
-   sidebar and the clasp output, then push again or record the version by hand.
+   The project runs the new code as soon as the push finishes. If the read-back fails or
+   doesn't match, the script records nothing: fix the cause shown in the clasp output and
+   run `npm run release` again until it passes. Never record a version by hand for an
+   upload that wasn't verified. Only when the read-back matched and recording the version
+   failed, check the project's version history (the service may have recorded it anyway)
+   and, if it's missing, run the command the script prints.
 4. Open a spreadsheet that uses the add-on: the sidebar shows `v<version> · <commit>`.
    Smoke-test sign-in and a formula.
 5. Create the GitHub Release for the tag, with the `CHANGELOG.md` section as its notes.
