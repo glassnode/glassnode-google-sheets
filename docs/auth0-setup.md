@@ -1,16 +1,16 @@
 # Auth0 setup for an environment
 
 The add-on signs users in with the OAuth 2.0 **device authorization flow**. Each
-environment needs one Auth0 application for it. The dev tenant already has one;
-this page describes how to create the same thing in another tenant. It was
-written for production, where the application now exists too.
+environment needs one Auth0 application for it. This page describes how to
+create it in a tenant. It was written for production, where the application now
+exists.
 
-| | Dev | Production |
-|---|---|---|
-| Auth0 tenant | `glassnode-dev.eu.auth0.com` | `glassnode.eu.auth0.com` |
-| Auth domain | `auth.glassnode.tech` | `auth.glassnode.com` |
-| API identifier (audience) | `https://api.glassnode.tech` | `https://api.glassnode.com` |
-| Application | "Glassnode Google Sheets" (`BkaKaI7ptCrahjfrmybSfBcpmXrNurGl`) | "Glassnode Google Sheets" (`cMsa6uNSkDw9aKTWeDeX9uwub9AB20Ay`) |
+| | Production |
+|---|---|
+| Auth0 tenant | `glassnode.eu.auth0.com` |
+| Auth domain | `auth.glassnode.com` |
+| API identifier (audience) | `https://api.glassnode.com` |
+| Application | "Glassnode Google Sheets" (`cMsa6uNSkDw9aKTWeDeX9uwub9AB20Ay`) |
 
 ## What was already in place in production
 
@@ -56,7 +56,7 @@ auth0 api post clients --tenant glassnode.eu.auth0.com --data '{
 }'
 ```
 
-This is the request that created the dev application, with only the tenant
+The same request created the development application, with only the tenant
 changed. Always pass `--tenant`; the CLI otherwise acts on whichever tenant is
 active. Note the `client_id` in the response.
 
@@ -82,8 +82,8 @@ when an inactivity lifetime is set.
 ## 2. Enable the login connections
 
 The application needs the same connections as the Glassnode CLI application:
-`google-oauth2` and `Username-Password-Authentication`. On dev, Auth0 enabled
-both automatically when the application was created. Check under the
+`google-oauth2` and `Username-Password-Authentication`. Auth0 enabled both
+automatically when the application was created. Check under the
 application's **Connections** tab, or:
 
 ```sh
@@ -98,9 +98,9 @@ connection's client secret**. Pipe it through a filter or use the dashboard.
 These could not be checked from the outside and need someone who knows the
 production setup:
 
-- **API authorization.** On dev, `api.glassnode.tech` accepted tokens from the
-  new application without any backend change. If production validates the
-  token's `azp` claim against an allow-list, add the new client ID.
+- **API authorization.** The development API accepted tokens from a new
+  application without any backend change. If production validates the token's
+  `azp` claim against an allow-list, add the new client ID.
 - **Auth0 Actions.** Any login Action that branches on the client ID.
 - **Device activation page.** Open `https://auth.glassnode.com/activate` and
   check that it carries Glassnode branding. It is the first page a user sees.
@@ -138,13 +138,6 @@ curl -s -X POST $AUTH/oauth/token \
 A 401 or 403 in step 3 means the API does not accept the new application yet
 (see step 3 of this page). A missing `refresh_token` in step 2 means the
 Refresh Token grant or the API's offline access is off.
-
-## Reference: the dev application
-
-Created on 2026-11-10 with the request above against
-`glassnode-dev.eu.auth0.com`, then verified with the four calls in step 5: the
-dev API returned 200 for the asset list and a metric, the refresh succeeded
-and returned no new refresh token, and an invalid token got 401.
 
 ## Reference: the production application
 

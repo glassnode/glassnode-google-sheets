@@ -5,8 +5,28 @@ versions: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs on Ubuntu 24.04 with Node.js 26.13.1, pinned in `.nvmrc` (was the floating
+  `ubuntu-latest` and Node 22).
+
+### Fixed
+
+- **Refresh all formulas** re-enters every formula even when it fails midway.
+- A rate limit reported with a reset of 0 waits at least a second before retrying.
+- After a failed token refresh, cells wait 30 seconds before calling Auth0 again.
+- A cache write error no longer fails a formula.
+- A formula whose session was replaced by another account mid-request asks for
+  a retry instead of mixing the two sessions.
+- `pick=constructor` and similar names report the field as not found.
+- Dates before 1970 and out-of-range serial numbers are refused.
+
 ### Security
 
+- Only production is committed. The development environment's hosts and Auth0 client are
+  gone from `src/Config.js`, the manifest's URL allow-list and the docs; a development
+  deployment defines its environment in a git-ignored `src/Config.local.js`. A local file
+  cannot replace production.
 - The response cache key and the access token come from the same read of the
   session, so a sign-in by another account mid-request cannot file one account's
   data under the other's session.
@@ -23,17 +43,6 @@ versions: [Semantic Versioning](https://semver.org/).
   opens without a reference back to the sidebar.
 - `api_key` is refused in any letter case, and `a`, `s` and `u` can no longer be
   overridden by a parameter.
-
-### Fixed
-
-- **Refresh all formulas** re-enters every formula even when it fails midway.
-- A rate limit reported with a reset of 0 waits at least a second before retrying.
-- After a failed token refresh, cells wait 30 seconds before calling Auth0 again.
-- A cache write error no longer fails a formula.
-- A formula whose session was replaced by another account mid-request asks for
-  a retry instead of mixing the two sessions.
-- `pick=constructor` and similar names report the field as not found.
-- Dates before 1970 and out-of-range serial numbers are refused.
 
 ## [0.2.0] - 2026-11-16
 

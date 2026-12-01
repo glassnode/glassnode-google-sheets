@@ -2,13 +2,25 @@
  * Environment configuration. This is the only place that names hosts or Auth0
  * clients.
  *
- * Production is the default. A development deployment opts in to another
- * environment with the script property GN_ENV (Apps Script editor > Project
- * Settings > Script Properties), e.g. GN_ENV = dev. The property belongs to
- * the script project, so it applies to everyone using that deployment and
- * cannot be changed from a spreadsheet.
+ * Only production is committed, and it is the default. A development
+ * deployment defines its own environment in src/Config.local.js, which git
+ * ignores but clasp pushes:
  *
- * The client IDs are public OAuth clients (device flow, no secret).
+ *   var GN_LOCAL_ENVIRONMENTS_ = {
+ *     dev: {authDomain: 'https://…', audience: 'https://…', apiBase: 'https://…', clientId: '…'},
+ *   };
+ *
+ * and selects it with the script property GN_ENV (Apps Script editor >
+ * Project Settings > Script Properties), e.g. GN_ENV = dev. The property
+ * belongs to the script project, so it applies to everyone using that
+ * deployment and cannot be changed from a spreadsheet. A local file cannot
+ * replace production.
+ *
+ * Stored sessions are matched by environment name only. When an environment's
+ * auth domain, audience, API or client ID changes, give it a new name, or the
+ * old session's tokens would be sent to the new backend.
+ *
+ * The client ID is a public OAuth client (device flow, no secret).
  */
 var GN_ENVIRONMENTS_ = {
   prod: {
@@ -17,12 +29,6 @@ var GN_ENVIRONMENTS_ = {
     apiBase: 'https://api.glassnode.com',
     clientId: 'cMsa6uNSkDw9aKTWeDeX9uwub9AB20Ay',
   },
-  dev: {
-    authDomain: 'https://auth.glassnode.tech',
-    audience: 'https://api.glassnode.tech',
-    apiBase: 'https://api.glassnode.tech',
-    clientId: 'BkaKaI7ptCrahjfrmybSfBcpmXrNurGl',
-  },
 };
 var GN_DEFAULT_ENV_ = 'prod';
 var GN_ENV_PROPERTY_ = 'GN_ENV';
@@ -30,6 +36,15 @@ var GN_SCOPE_ = 'openid profile email offline_access';
 var GN_SOURCE_ = 'sheets-add-on';
 
 var gnConfigCache_ = null;
+
+/** The committed environments plus those from src/Config.local.js, if any. */
+function gnEnvironments_() {
+  var local = typeof GN_LOCAL_ENVIRONMENTS_ === 'undefined' ? null : GN_LOCAL_ENVIRONMENTS_;
+  Object.keys(local || {}).forEach(function (name) {
+    if (!GN_ENVIRONMENTS_[name]) GN_ENVIRONMENTS_[name] = local[name];
+  });
+  return GN_ENVIRONMENTS_;
+}
 
 /** The active environment's settings, plus its name as `env`. */
 function gnConfig_() {
@@ -40,8 +55,9 @@ function gnConfig_() {
   } catch (e) {
     // Script properties are unavailable before the add-on is authorized.
   }
-  var env = gnPickEnvironment_(requested, Object.keys(GN_ENVIRONMENTS_), GN_DEFAULT_ENV_);
-  var settings = GN_ENVIRONMENTS_[env];
+  var envs = gnEnvironments_();
+  var env = gnPickEnvironment_(requested, Object.keys(envs), GN_DEFAULT_ENV_);
+  var settings = envs[env];
   gnConfigCache_ = {
     env: env,
     authDomain: settings.authDomain,

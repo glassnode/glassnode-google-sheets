@@ -9,8 +9,6 @@
   ],
   "urlFetchWhitelist": [
     "https://auth.glassnode.com/",
-    "https://api.glassnode.com/",
-    "https://auth.glassnode.tech/",
-    "https://api.glassnode.tech/"
+    "https://api.glassnode.com/"
   ]
 }
