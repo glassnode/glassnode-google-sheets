@@ -10,7 +10,7 @@
 
 ## Build and test
 
-Requirements: Node.js 26.13.1, the version in `.nvmrc` that CI also uses (`nvm use` picks it up).
+Requirements: Node.js 26.15.1, the version in `.nvmrc` that CI also uses (`nvm use` picks it up).
 There is nothing to install.
 
 ```bash
